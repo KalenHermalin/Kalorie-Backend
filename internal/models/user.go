@@ -137,6 +137,11 @@ type UserRepository interface {
 	UpdateUserSettings(ctx context.Context, tx *sql.Tx, userId string, settings *UserSettings) error
 	GetUserSettings(ctx context.Context, tx *sql.Tx, userId string) (*UserSettings, error)
 
+	UpdateUserEntitlement(ctx context.Context, userId string, expires_at int64) error
+	CheckAndIncrementScan(ctx context.Context, userId, date string, limit int) (int, error)
+	DecrementScan(ctx context.Context, userId, date string) (int, error)
+	CheckScanCount(ctx context.Context, userId, date string) (int, error)
+
 	UpsertUserWeightLog(ctx context.Context, tx *sql.Tx, userId string, payload *WeightLog) error
 	GetUserWeightLogById(ctx context.Context, tx *sql.Tx, userId string, logId string) (*WeightLog, error)
 	GetUserWeightLogs(ctx context.Context, tx *sql.Tx, userId string) ([]*WeightLog, error)

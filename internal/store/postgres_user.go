@@ -20,6 +20,7 @@ type postgressUserRepo struct {
 var ErrNoRowsAffected = errors.New("no rows affected")
 var ErrNotFound = errors.New("no row found")
 var ErrUserForeignKeyConstraint = errors.New("no user exists")
+var ErrScanLimitReached = errors.New("scan limit reached")
 var foreignKeyConstraintErrorCode = "23503"
 
 func NewPostgressUserStore(db *sql.DB) *postgressUserRepo {
@@ -871,6 +872,83 @@ func (us *postgressUserRepo) GetUserWorkoutTemplates(ctx context.Context, tx *sq
 	}
 	return templates, nil
 }
+
+func (us *postgressUserRepo) UpdateUserEntitlement(ctx context.Context, userId string, expires_at int64) error {
+	query := `UPDATE users 
+	SET premium_expires_at=$2
+	WHERE id = $1`
+
+	res, err := us.db.ExecContext(ctx, query, userId, time.UnixMilli(expires_at))
+	if err != nil {
+		return fmt.Errorf("update entitlement for user %s: %w", userId, err)
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return fmt.Errorf("update user entitlement user %s, not exist: %w", userId, ErrNoRowsAffected)
+	}
+	return nil
+}
+
+func (us *postgressUserRepo) CheckAndIncrementScan(ctx context.Context, userId, date string, limit int) (int, error) {
+	query := `UPDATE users SET 
+	scan_count =
+	CASE
+		WHEN premium_expires_at > now() THEN 0
+		WHEN scan_count_date IS DISTINCT FROM $2::date THEN 1
+		WHEN scan_count < $3 THEN scan_count + 1
+		ELSE scan_count
+	END,
+	scan_count_date = 
+	CASE
+		WHEN scan_count_date IS DISTINCT FROM $2::date THEN  $2::date
+		ELSE scan_count_date
+	END
+	WHERE id=$1 AND (scan_count < $3 OR scan_count_date IS DISTINCT FROM $2::date OR premium_expires_at > now())
+	RETURNING scan_count
+	`
+	var scanCount int
+	err := us.db.QueryRowContext(ctx, query, userId, date, limit).Scan(&scanCount)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrScanLimitReached
+		}
+		return 0, fmt.Errorf("check and increment scan %s: %w", userId, err)
+	}
+	return scanCount, nil
+}
+
+func (us *postgressUserRepo) DecrementScan(ctx context.Context, userId, date string) (int, error) {
+	query := `UPDATE users SET 
+	scan_count = scan_count-1
+	WHERE id=$1 AND scan_count > 0 AND scan_count_date=$2
+	RETURNING scan_count
+	`
+	var scanCount int
+	err := us.db.QueryRowContext(ctx, query, userId, date).Scan(&scanCount)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("decrement scan %s: %w", userId, err)
+	}
+	return scanCount, nil
+}
+
+func (us *postgressUserRepo) CheckScanCount(ctx context.Context, userId, date string) (int, error) {
+	query := `SELECT scan_count FROM users
+	WHERE id=$1 AND scan_count_date=$2
+	`
+	var scanCount int
+	err := us.db.QueryRowContext(ctx, query, userId, date).Scan(&scanCount)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("check scan %s: %w", userId, err)
+	}
+	return scanCount, nil
+}
+
 func (us *postgressUserRepo) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := us.db.BeginTx(ctx, nil)
 	if err != nil {

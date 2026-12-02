@@ -23,8 +23,11 @@ var (
 	MaxBatchSizeExceeded = ErrorKind{Code: "ERR_MAX_BATCH_SIZE", Status: http.StatusBadRequest, Message: "Exceeded match batch size. Refer to documentation."}
 	NoFoodFound          = ErrorKind{Code: "ERR_NO_FOOD", Status: http.StatusBadRequest, Message: "There was no food found in the image."}
 	NoLabelFound         = ErrorKind{Code: "ERR_NO_LABEL", Status: http.StatusBadRequest, Message: "There was no label found in the image."}
+	ScanLimitReached     = ErrorKind{Code: "ERR_SCAN_LIMIT_REACHED", Status: http.StatusTooManyRequests, Message: "Scan limit reached for the day"}
 	LlmProviderDown      = ErrorKind{Code: "ERR_LLM_PROVIDER", Status: http.StatusServiceUnavailable, Message: "The AI provider is currently experiencing issues. Try again later."}
 	Conflict             = ErrorKind{Code: "ERR_CONFLICT", Status: http.StatusConflict, Message: "The email already exists"}
+	ServiceUnavailable   = ErrorKind{Code: "ERR_SERVICE_UNAVAILABLE", Status: http.StatusServiceUnavailable, Message: "Service is unavailable"}
+	BadGateWay           = ErrorKind{Code: "ERR_BAD_GATEWAY", Status: http.StatusBadGateway, Message: "Bad Upstream Gateway"}
 )
 
 type FieldError struct {

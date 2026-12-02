@@ -1,5 +1,5 @@
 # Use the official Go image
-FROM golang:1.26-alpine
+FROM golang:1.27-alpine
 
 WORKDIR /app
 

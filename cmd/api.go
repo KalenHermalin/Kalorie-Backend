@@ -22,6 +22,7 @@ type application struct {
 	userHandler        handlers.UserHandler
 	exerciseHandler    handlers.ExerciseHandler
 	docsHandler        handlers.DocsHandler
+	revenueCatHandler  *handlers.RevenueCatHandler
 	firebaseAuthClient *auth.Client
 	authLookup         models.AuthLookUp
 }
@@ -53,6 +54,7 @@ func (app *application) mount() http.Handler {
 	mux.Route("/api", func(r chi.Router) {
 		r.Get("/system/health", app.systemHandler.HealthHandler)
 		r.Post("/waitlist", handlers.Handle(app.docsHandler.RemindMe))
+		r.Post("/revenuecat", handlers.Handle(app.revenueCatHandler.RevenueCatWebhook))
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/login", handlers.Handle(app.authHandler.HandleLoginSignup))
 			r.Group(func(r chi.Router) {
@@ -63,6 +65,7 @@ func (app *application) mount() http.Handler {
 		})
 		r.Route("/v1", func(r chi.Router) {
 			r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
+			r.Post("/me/entitlement/refresh", handlers.Handle(app.revenueCatHandler.RefreshEntitlements))
 
 			r.Put("/settings/sync", handlers.Handle(app.userHandler.EgressSyncSettings))
 			r.Get("/settings/sync", handlers.Handle(app.userHandler.IngressSyncSettings))

@@ -9,6 +9,7 @@ import (
 	"main/internal/llm"
 	"main/internal/service"
 	"main/internal/store"
+	"main/internal/utils"
 	"os"
 
 	firebase "firebase.google.com/go/v4"
@@ -39,13 +40,12 @@ func main() {
 		slog.Error(err.Error())
 		os.Exit(1)
 	}
-
-	llmService := service.NewLLMService(gemini)
+	db := database.ConnectDatabase()
+	userStore := store.NewPostgressUserStore(db)
+	llmService := service.NewLLMService(gemini, userStore, 3)
 	llmHandler := handlers.NewLLMHandler(*llmService)
 	// Setting up User Store, Service and Handler
 
-	db := database.ConnectDatabase()
-	userStore := store.NewPostgressUserStore(db)
 	remindStore := store.NewRemindMeStore(db)
 
 	firebaseServiceAccount, ok := os.LookupEnv("FIREBASE_SERVICE_ACCOUNT_JSON")
@@ -77,7 +77,35 @@ func main() {
 	exerciseStore := store.NewPostgressExerciseStore(db)
 	exerciseService := service.NewExerciseService(exerciseStore)
 	exerciseHandler := handlers.NewExerciseHandler(*exerciseService)
-	// Setting up System Handler
+
+	// RevenueCat
+	revenueCatProjectId, ok := os.LookupEnv("REVENUECAT_PROJECT_ID")
+	if !ok {
+
+		slog.Error("Error: Missing env variable", "key", "REVENUECAT_PROJECT_ID")
+		os.Exit(1)
+	}
+	revenueCatEntitlementId, ok := os.LookupEnv("REVENUECAT_ENTITLEMENT_ID")
+	if !ok {
+
+		slog.Error("Error: Missing env variable", "key", "REVENUECAT_ENTITLEMENT_ID")
+		os.Exit(1)
+	}
+	revenueCatAPI, ok := os.LookupEnv("REVENUECAT_API_KEY")
+	if !ok {
+
+		slog.Error("Error: Missing env variable", "key", "REVENUECAT_API_KEY")
+		os.Exit(1)
+	}
+	revenueCatWebhookSecret, ok := os.LookupEnv("REVENUECAT_WEBHOOK_SECRET")
+	if !ok || utils.CheckValidString(revenueCatWebhookSecret) != nil {
+
+		slog.Error("Error: Missing env variable", "key", "REVENUECAT_API_KEY")
+		os.Exit(1)
+	}
+	revenueCatService := service.NewRevenueCatService("https://api.revenuecat.com/v2", revenueCatProjectId, revenueCatEntitlementId, revenueCatAPI, userStore)
+	revenueCatHandler := handlers.NewRevenueCatHandler(revenueCatService, revenueCatWebhookSecret)
+	// Setting up System
 	systemHandler := handlers.NewSystemHander()
 	// Setting up Docs Handler (static marketing/support/privacy pages)
 	docsHandler := handlers.NewDocsHandler("./docs", remindStore)
@@ -97,8 +125,10 @@ func main() {
 		userHandler:        *userHandler,
 		exerciseHandler:    *exerciseHandler,
 		docsHandler:        *docsHandler,
+		revenueCatHandler:  revenueCatHandler,
 		firebaseAuthClient: authClient,
-		authLookup:         authService,
+
+		authLookup: authService,
 	}
 	// Running Application
 	mux := app.mount()
