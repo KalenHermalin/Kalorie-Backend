@@ -7,6 +7,7 @@ import (
 	"main/internal/database"
 	"main/internal/handlers"
 	"main/internal/llm"
+	"main/internal/middlewares"
 	"main/internal/service"
 	"main/internal/store"
 	"os"
@@ -79,24 +80,26 @@ func main() {
 	exerciseHandler := handlers.NewExerciseHandler(*exerciseService)
 	// Setting up System Handler
 	systemHandler := handlers.NewSystemHander()
-	// Setting up Docs Handler (static marketing/support/privacy pages)
-	docsHandler := handlers.NewDocsHandler("./docs", remindStore)
+	// Setting up Waitlist Handler
+	waitlistHandler := handlers.NewWaitlistHandler(remindStore)
 	addr, ok := os.LookupEnv("PORT")
 	if !ok {
 		slog.Error("Error: Missing env variable", "key", "PORT")
 		os.Exit(1)
 	}
+	allowedOrigins := middlewares.ParseAllowedOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	// Initalizing Application
 	app := application{
 		config: config{
-			addr: "0.0.0.0:" + addr,
+			addr:           "0.0.0.0:" + addr,
+			allowedOrigins: allowedOrigins,
 		},
 		authHandler:        *authHandler,
 		llmHandler:         *llmHandler,
 		systemHandler:      *systemHandler,
 		userHandler:        *userHandler,
 		exerciseHandler:    *exerciseHandler,
-		docsHandler:        *docsHandler,
+		waitlistHandler:    *waitlistHandler,
 		firebaseAuthClient: authClient,
 		authLookup:         authService,
 	}
