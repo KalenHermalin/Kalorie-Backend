@@ -1,11 +1,10 @@
 # Kalorie API Documentation
 
 ## Overview
-This is an internal API for the Kalorie fitness tracking app. The server is built in Go and deployed on Heroku via a pipeline with separate staging and production apps, each with its own database.
+This is an internal API for the Kalorie fitness tracking app. The server is built in Go and deployed on Heroku for production, with local development instances used for testing.
 
 ## Connection Information
 **Base URL (dev):** `http://192.168.118.216:8080/`
-**Base URL (Staging):** `https://staging.kalorie.fit/`
 **Base URL (Production):** `https://api.kalorie.fit/`
 
 The marketing/support/privacy site (`./docs`) is hosted statically on `https://kalorie.fit/` rather than served by the Go backend.
