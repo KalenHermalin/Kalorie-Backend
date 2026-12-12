@@ -3,7 +3,7 @@ name: Deploy Static Site to Hostinger
 on:
   push:
     branches:
-      - production
+      - main
     paths:
       - 'docs/**'
       - '.github/workflows/deploy-site.yml'
