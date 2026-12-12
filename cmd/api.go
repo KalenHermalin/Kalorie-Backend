@@ -21,13 +21,14 @@ type application struct {
 	systemHandler      handlers.SystemHandler
 	userHandler        handlers.UserHandler
 	exerciseHandler    handlers.ExerciseHandler
-	docsHandler        handlers.DocsHandler
+	waitlistHandler    handlers.WaitlistHandler
 	firebaseAuthClient *auth.Client
 	authLookup         models.AuthLookUp
 }
 
 type config struct {
-	addr string
+	addr           string
+	allowedOrigins []string
 }
 
 func (app *application) mount() http.Handler {
@@ -38,52 +39,40 @@ func (app *application) mount() http.Handler {
 	mux.Use(middlewares.RequestLogger(logger))
 	mux.Use(middleware.Recoverer)
 	mux.Use(middleware.Timeout(time.Minute))
+	mux.Use(middlewares.CORS(app.config.allowedOrigins))
 
-	// Static marketing/support/privacy pages (./docs) - public, no auth.
-	mux.Get("/", app.docsHandler.IndexPage)
-	mux.Get("/index.html", app.docsHandler.IndexPage)
-	mux.Get("/support", app.docsHandler.SupportPage)
-	mux.Get("/support.html", app.docsHandler.SupportPage)
-	mux.Get("/privacy", app.docsHandler.PrivacyPage)
-	mux.Get("/privacy.html", app.docsHandler.PrivacyPage)
-	mux.Get("/robots.txt", app.docsHandler.RobotsTxt)
-	mux.Get("/sitemap.xml", app.docsHandler.Sitemap)
-	mux.Handle("/assets/*", http.StripPrefix("/assets/", http.FileServer(http.Dir("./docs/assets"))))
-
-	mux.Route("/api", func(r chi.Router) {
-		r.Get("/system/health", app.systemHandler.HealthHandler)
-		r.Post("/waitlist", handlers.Handle(app.docsHandler.RemindMe))
-		r.Route("/auth", func(r chi.Router) {
-			r.Post("/login", handlers.Handle(app.authHandler.HandleLoginSignup))
-			r.Group(func(r chi.Router) {
-				r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
-				r.Delete("/account", handlers.Handle(app.authHandler.HandleDeleteUser))
-
-			})
-		})
-		r.Route("/v1", func(r chi.Router) {
+	mux.Get("/system/health", app.systemHandler.HealthHandler)
+	mux.Post("/waitlist", handlers.Handle(app.waitlistHandler.RemindMe))
+	mux.Route("/auth", func(r chi.Router) {
+		r.Post("/login", handlers.Handle(app.authHandler.HandleLoginSignup))
+		r.Group(func(r chi.Router) {
 			r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
+			r.Delete("/account", handlers.Handle(app.authHandler.HandleDeleteUser))
 
-			r.Put("/settings/sync", handlers.Handle(app.userHandler.EgressSyncSettings))
-			r.Get("/settings/sync", handlers.Handle(app.userHandler.IngressSyncSettings))
-
-			r.Put("/weight-logs/sync", handlers.Handle(app.userHandler.EgressSyncWeightLogs))
-			r.Get("/weight-logs/sync", handlers.Handle(app.userHandler.IngressSyncWeightLogs))
-
-			r.Put("/food-logs/sync", handlers.Handle(app.userHandler.EgressSyncFoodLogs))
-			r.Get("/food-logs/sync", handlers.Handle(app.userHandler.IngressSyncFoodLogs))
-
-			r.Put("/exercise-logs/sync", handlers.Handle(app.userHandler.EgressSyncExerciseLogs))
-			r.Get("/exercise-logs/sync", handlers.Handle(app.userHandler.IngressSyncExerciseLogs))
-
-			r.Get("/exercises/search", handlers.Handle(app.exerciseHandler.SearchExercisesWithFuzzy))
-
-			r.Put("/workout-templates/sync", handlers.Handle(app.userHandler.EgressSyncWorkoutTemplates))
-			r.Get("/workout-templates/sync", handlers.Handle(app.userHandler.IngressSyncWorkoutTemplates))
-
-			r.Post("/analyze/food", handlers.Handle(app.llmHandler.AnalyzeFoodHandler))
-			r.Post("/analyze/label", handlers.Handle(app.llmHandler.AnalyzeLabelHandler))
 		})
+	})
+	mux.Route("/v1", func(r chi.Router) {
+		r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
+
+		r.Put("/settings/sync", handlers.Handle(app.userHandler.EgressSyncSettings))
+		r.Get("/settings/sync", handlers.Handle(app.userHandler.IngressSyncSettings))
+
+		r.Put("/weight-logs/sync", handlers.Handle(app.userHandler.EgressSyncWeightLogs))
+		r.Get("/weight-logs/sync", handlers.Handle(app.userHandler.IngressSyncWeightLogs))
+
+		r.Put("/food-logs/sync", handlers.Handle(app.userHandler.EgressSyncFoodLogs))
+		r.Get("/food-logs/sync", handlers.Handle(app.userHandler.IngressSyncFoodLogs))
+
+		r.Put("/exercise-logs/sync", handlers.Handle(app.userHandler.EgressSyncExerciseLogs))
+		r.Get("/exercise-logs/sync", handlers.Handle(app.userHandler.IngressSyncExerciseLogs))
+
+		r.Get("/exercises/search", handlers.Handle(app.exerciseHandler.SearchExercisesWithFuzzy))
+
+		r.Put("/workout-templates/sync", handlers.Handle(app.userHandler.EgressSyncWorkoutTemplates))
+		r.Get("/workout-templates/sync", handlers.Handle(app.userHandler.IngressSyncWorkoutTemplates))
+
+		r.Post("/analyze/food", handlers.Handle(app.llmHandler.AnalyzeFoodHandler))
+		r.Post("/analyze/label", handlers.Handle(app.llmHandler.AnalyzeLabelHandler))
 	})
 	return mux
 }

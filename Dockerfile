@@ -30,7 +30,6 @@ EXPOSE 8080
 WORKDIR /root/
 
 COPY --from=builder /app/migrations /root/migrations/
-COPY --from=builder /app/docs /root/docs/
 # Copy the binary from the builder stage
 COPY --from=builder /app/main .
 COPY --from=builder /app/migrate .
