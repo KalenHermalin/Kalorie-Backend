@@ -25,6 +25,8 @@ var (
 	NoLabelFound         = ErrorKind{Code: "ERR_NO_LABEL", Status: http.StatusBadRequest, Message: "There was no label found in the image."}
 	LlmProviderDown      = ErrorKind{Code: "ERR_LLM_PROVIDER", Status: http.StatusServiceUnavailable, Message: "The AI provider is currently experiencing issues. Try again later."}
 	Conflict             = ErrorKind{Code: "ERR_CONFLICT", Status: http.StatusConflict, Message: "The email already exists"}
+	NotFound             = ErrorKind{Code: "ERR_NOT_FOUND", Status: http.StatusNotFound, Message: "The request resource could not be found"}
+	ExerciseConflict     = ErrorKind{Code: "ERR_CONFLICT", Status: http.StatusConflict, Message: "There is a conflict with the exercise"}
 )
 
 type FieldError struct {
@@ -47,6 +49,13 @@ func New(k ErrorKind, cause error) *KError {
 func NewBadRequestWithFields(cause error, fields ...FieldError) *KError { // Bad request error with fields
 	return &KError{
 		Kind:   BadRequest,
+		cause:  cause,
+		Fields: fields,
+	}
+}
+func NewExerciseConflictWithFields(cause error, fields ...FieldError) *KError { // Bad request error with fields
+	return &KError{
+		Kind:   ExerciseConflict,
 		cause:  cause,
 		Fields: fields,
 	}

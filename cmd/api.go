@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"log/slog"
+	"main/internal/adminui"
 	"main/internal/handlers"
 	"main/internal/middlewares"
 	"main/internal/models"
@@ -22,6 +24,7 @@ type application struct {
 	userHandler        handlers.UserHandler
 	exerciseHandler    handlers.ExerciseHandler
 	waitlistHandler    handlers.WaitlistHandler
+	adminHandler       handlers.AdminHandler
 	firebaseAuthClient *auth.Client
 	authLookup         models.AuthLookUp
 }
@@ -29,6 +32,7 @@ type application struct {
 type config struct {
 	addr           string
 	allowedOrigins []string
+	adminPassword  []byte
 }
 
 func (app *application) mount() http.Handler {
@@ -74,6 +78,37 @@ func (app *application) mount() http.Handler {
 		r.Post("/analyze/food", handlers.Handle(app.llmHandler.AnalyzeFoodHandler))
 		r.Post("/analyze/label", handlers.Handle(app.llmHandler.AnalyzeLabelHandler))
 	})
+
+	subFS, err := adminui.StaticFS()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fileServer := http.StripPrefix("/admin/", http.FileServer(http.FS(subFS)))
+
+	// Wrap it to inject the required headers before serving
+	adminHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		w.Header().Set("Cache-Control", "no-store")
+		fileServer.ServeHTTP(w, r)
+	})
+
+	mux.Route("/admin", func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			r.Use(middlewares.AdminAuth(app.config.adminPassword))
+			r.Get("/exercises", handlers.Handle(app.adminHandler.GetExercises))
+			r.Post("/exercises", handlers.Handle(app.adminHandler.CreateExercise))
+			r.Put("/exercises/{id}", handlers.Handle(app.adminHandler.UpdateExercise))
+		})
+		r.Get("/", func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/admin" {
+				http.Redirect(w, req, "/admin/", http.StatusMovedPermanently)
+				return
+			}
+			adminHandler.ServeHTTP(w, req)
+		})
+		r.Get("/*", adminHandler)
+	})
+
 	return mux
 }
 
