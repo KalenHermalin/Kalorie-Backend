@@ -45,7 +45,7 @@ func Auth(client models.AuthClient, userLookup models.AuthLookUp) func(http.Hand
 			}
 
 			// 3. Validate firebase token
-			ctx, cancel := context.WithTimeout(r.Context(), time.Second*2)
+			ctx, cancel := context.WithTimeout(r.Context(), time.Second*5)
 
 			token, err := client.VerifyIDToken(ctx, parts[1])
 
