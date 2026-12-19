@@ -2,6 +2,8 @@ package middlewares
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"main/internal/apperrors"
 	"main/internal/loggerx"
@@ -87,4 +89,42 @@ func Auth(client models.AuthClient, userLookup models.AuthLookUp) func(http.Hand
 func GetUserID(ctx context.Context) string {
 	id, _ := ctx.Value(UserIDKey).(string)
 	return id
+}
+
+func AdminAuth(AdminPassword []byte) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// 1. Get the Authorization header
+			log := loggerx.Log(r.Context())
+			authHeader := r.Header.Get("Authorization")
+			if authHeader == "" {
+				kerr := apperrors.New(apperrors.Unauthorized, nil)
+				apperrors.Write(w, kerr)
+				log.Warn("no Auth header", "code", kerr.Kind.Code)
+				return
+			}
+
+			// 2. Parse the Bearer token
+			parts := strings.Split(authHeader, " ")
+			if len(parts) != 2 || parts[0] != "Bearer" {
+				kerr := apperrors.New(apperrors.MalformedAuthHeader, nil)
+				apperrors.Write(w, kerr)
+				log.Warn("malformed auth header", "code", kerr.Kind.Code)
+				return
+			}
+
+			// 3. Validate auth passwird
+			expectedHash := sha256.Sum256(AdminPassword)
+			actualHash := sha256.Sum256([]byte(parts[1]))
+			ok := subtle.ConstantTimeCompare(expectedHash[:], actualHash[:])
+
+			if ok != 1 {
+				kerr := apperrors.New(apperrors.Unauthorized, nil)
+				log.Warn("Invalid admin password", "code", kerr.Kind.Code)
+				apperrors.Write(w, kerr)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

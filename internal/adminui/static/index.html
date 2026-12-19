@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kalorie Admin &mdash; Exercise Catalog</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%233c87f7'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='system-ui,sans-serif' font-size='18' font-weight='700' fill='%23fff'%3EK%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="./admin.css" />
+</head>
+<body>
+  <header class="nav-bar">
+    <div class="nav-inner">
+      <div class="nav-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">K</div>
+          <span class="brand-name">Kalorie</span>
+          <span class="badge-admin">Admin</span>
+        </div>
+        <span class="env-pill" id="env-pill" title=""></span>
+      </div>
+
+      <div class="nav-actions">
+        <button type="button" class="nav-btn hidden" id="btn-refresh" title="Reload catalog from server">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span>Refresh</span>
+        </button>
+        <button type="button" class="nav-btn hidden" id="btn-lock" title="Lock admin session">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Lock</span>
+        </button>
+        <button class="theme-toggle" id="theme-toggle" aria-label="Toggle dark mode" type="button">
+          <svg id="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+          <svg id="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M21 12.6A9 9 0 1 1 11.4 3a7 7 0 0 0 9.6 9.6Z"></path></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Unlock Gate -->
+  <section class="lock-screen" id="lock-screen">
+    <div class="lock-card">
+      <div class="lock-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <h1>Exercise Catalog Admin</h1>
+      <p class="lock-subtitle">Enter the admin password for <code id="lock-host"></code>. Your password is kept only in this tab&rsquo;s session storage.</p>
+
+      <form id="unlock-form" class="lock-form" novalidate>
+        <div class="field">
+          <label for="admin-password">Admin Password</label>
+          <div class="password-wrap">
+            <input
+              id="admin-password"
+              type="password"
+              name="password"
+              autocomplete="current-password"
+              placeholder="Enter ADMIN_PASSWORD"
+              required
+            />
+            <button type="button" class="icon-btn" id="toggle-password-visibility" aria-label="Show password">
+              <svg id="pw-eye-open" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg id="pw-eye-closed" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="hidden"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="alert alert-error hidden" id="unlock-error" role="alert"></div>
+
+        <button type="submit" class="btn-primary btn-full" id="btn-unlock">Unlock</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="workspace hidden" id="workspace">
+    <div class="workspace-grid">
+      <!-- Left Column: Exercise Browser -->
+      <aside class="panel browser-panel" aria-label="Exercise catalog">
+        <div class="panel-head">
+          <div class="panel-title-group">
+            <h2>Exercises</h2>
+            <span class="count-pill" id="exercise-count">0</span>
+          </div>
+          <button type="button" class="btn-primary btn-sm" id="btn-new-exercise">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>New</span>
+          </button>
+        </div>
+
+        <div class="browser-controls">
+          <div class="search-wrap">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search name, slug, or alias..."
+              autocomplete="off"
+              aria-label="Search exercises"
+            />
+          </div>
+
+          <div class="filter-row">
+            <select id="filter-muscle" aria-label="Filter by primary muscle"></select>
+            <select id="filter-equipment" aria-label="Filter by equipment"></select>
+          </div>
+
+          <div class="filter-meta hidden" id="filter-meta">
+            <span id="filter-summary"></span>
+            <button type="button" class="link-btn" id="btn-clear-filters">Clear filters</button>
+          </div>
+        </div>
+
+        <div class="exercise-list" id="exercise-list" role="listbox" aria-label="Exercises"></div>
+        <div class="list-empty hidden" id="list-empty">
+          No exercises match your search or filters.
+        </div>
+      </aside>
+
+      <!-- Right Column: Exercise Editor -->
+      <section class="panel editor-panel" aria-label="Exercise editor">
+        <div class="panel-head editor-head">
+          <div class="panel-title-group">
+            <h1 id="editor-title">New Exercise</h1>
+            <span class="mode-pill mode-create" id="editor-mode-pill">Create</span>
+            <span class="dirty-pill hidden" id="dirty-pill">Unsaved</span>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="btn-toggle-json" aria-expanded="false" aria-controls="json-drawer">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Paste JSON</span>
+          </button>
+        </div>
+
+        <!-- Collapsible Paste JSON Drawer -->
+        <div class="json-drawer hidden" id="json-drawer">
+          <div class="json-drawer-head">
+            <label for="json-input">Quick-fill from JSON</label>
+            <span class="json-hint">Single exercise object matching <code>seeds/exercises.json</code></span>
+          </div>
+          <textarea
+            id="json-input"
+            rows="7"
+            spellcheck="false"
+            placeholder='{"id": "cable-face-pull", "name": "Cable Face Pull", "equipment": "cable", "primary_muscle": "rear_delts", "secondary_muscles": ["upper_back", "traps"], "steps": ["..."], "aliases": ["face pull"]}'
+          ></textarea>
+          <div class="json-status hidden" id="json-status" role="status"></div>
+          <div class="json-actions">
+            <button type="button" class="btn-primary btn-sm" id="btn-apply-json">Fill Form</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-close-json">Close</button>
+          </div>
+        </div>
+
+        <!-- Server / Validation Error Banner -->
+        <div class="alert alert-error hidden" id="form-error-banner" role="alert"></div>
+
+        <form id="exercise-form" class="editor-form" novalidate>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="field-name">Name <span class="req">*</span></label>
+              <input
+                id="field-name"
+                name="name"
+                type="text"
+                placeholder="e.g. Cable Face Pull"
+                maxlength="100"
+                required
+              />
+              <p class="field-hint hidden" id="hint-name"></p>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="field-id">ID (slug) <span class="req">*</span></label>
+                <button type="button" class="link-btn hidden" id="btn-reset-slug">Auto from name</button>
+              </div>
+              <input
+                id="field-id"
+                name="id"
+                type="text"
+                class="mono"
+                placeholder="e.g. cable-face-pull"
+                maxlength="100"
+                required
+              />
+              <p class="field-hint hidden" id="hint-id"></p>
+            </div>
+          </div>
+
+          <div class="form-row-2">
+            <div class="field">
+              <label for="field-equipment">Equipment <span class="req">*</span></label>
+              <select id="field-equipment" name="equipment" required></select>
+            </div>
+
+            <div class="field">
+              <label for="field-primary-muscle">Primary Muscle <span class="req">*</span></label>
+              <select id="field-primary-muscle" name="primary_muscle" required></select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>Secondary Muscles</label>
+              <span class="label-note" id="secondary-count">0 selected</span>
+            </div>
+            <div class="muscle-groups-grid" id="secondary-muscles-grid"></div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="alias-input">Search Aliases</label>
+              <span class="label-note">Lowercased &amp; trimmed automatically; must be globally unique</span>
+            </div>
+            <div class="chips-box" id="aliases-chips"></div>
+            <div class="inline-add-row">
+              <input
+                id="alias-input"
+                type="text"
+                placeholder="Type an alias (e.g. rdl, flat bench) and press Enter or comma"
+                autocomplete="off"
+              />
+              <button type="button" class="btn-secondary btn-sm" id="btn-add-alias">Add</button>
+            </div>
+            <p class="field-hint hidden" id="hint-aliases"></p>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <label>Instructions / Steps</label>
+              <span class="label-note" id="steps-count">0 steps</span>
+            </div>
+            <div class="steps-list" id="steps-list"></div>
+            <button type="button" class="btn-secondary btn-sm" id="btn-add-step">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Add Step</span>
+            </button>
+          </div>
+
+          <div class="meta-row hidden" id="meta-row">
+            <span id="meta-created"></span>
+            <span id="meta-updated"></span>
+          </div>
+
+          <div class="form-footer">
+            <button type="submit" class="btn-primary" id="btn-save">Create Exercise</button>
+            <button type="button" class="btn-ghost" id="btn-reset">Reset</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./admin.js"></script>
+</body>
+</html>

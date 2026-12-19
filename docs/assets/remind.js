@@ -1,6 +1,8 @@
 /* Handles the "Notify me at launch" waitlist form on the Kalorie marketing page. */
 (function () {
-  var API_BASE_URL = 'https://kalorie.fit';
+  var API_BASE_URL =
+    (window.KALORIE_CONFIG && window.KALORIE_CONFIG.API_BASE_URL) ||
+    'https://api.kalorie.fit';
   var form = document.getElementById('remind-form');
   if (!form) return;
 
@@ -37,7 +39,7 @@
     submitButton.disabled = true;
     setStatus('Submitting...', null);
 
-    fetch(API_BASE_URL + '/api/waitlist', {
+    fetch(API_BASE_URL + '/waitlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: email }),

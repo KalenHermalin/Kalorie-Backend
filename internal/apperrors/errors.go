@@ -28,6 +28,8 @@ var (
 	Conflict             = ErrorKind{Code: "ERR_CONFLICT", Status: http.StatusConflict, Message: "The email already exists"}
 	ServiceUnavailable   = ErrorKind{Code: "ERR_SERVICE_UNAVAILABLE", Status: http.StatusServiceUnavailable, Message: "Service is unavailable"}
 	BadGateWay           = ErrorKind{Code: "ERR_BAD_GATEWAY", Status: http.StatusBadGateway, Message: "Bad Upstream Gateway"}
+	NotFound             = ErrorKind{Code: "ERR_NOT_FOUND", Status: http.StatusNotFound, Message: "The request resource could not be found"}
+	ExerciseConflict     = ErrorKind{Code: "ERR_CONFLICT", Status: http.StatusConflict, Message: "There is a conflict with the exercise"}
 )
 
 type FieldError struct {
@@ -50,6 +52,13 @@ func New(k ErrorKind, cause error) *KError {
 func NewBadRequestWithFields(cause error, fields ...FieldError) *KError { // Bad request error with fields
 	return &KError{
 		Kind:   BadRequest,
+		cause:  cause,
+		Fields: fields,
+	}
+}
+func NewExerciseConflictWithFields(cause error, fields ...FieldError) *KError { // Bad request error with fields
+	return &KError{
+		Kind:   ExerciseConflict,
 		cause:  cause,
 		Fields: fields,
 	}

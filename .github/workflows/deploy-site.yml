@@ -1,0 +1,46 @@
+name: Deploy Static Site to Hostinger
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - '.github/workflows/deploy-site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hostinger-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Sync docs/ to Hostinger
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install lftp
+        run: sudo apt-get update && sudo apt-get install -y lftp
+
+      - name: Deploy static site via FTPS
+        env:
+          FTP_SERVER: ${{ secrets.HOSTINGER_FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.HOSTINGER_FTP_USERNAME }}
+          LFTP_PASSWORD: ${{ secrets.HOSTINGER_FTP_PASSWORD }}
+          FTP_SERVER_DIR: ${{ vars.HOSTINGER_FTP_SERVER_DIR || '.' }}
+        run: |
+          lftp --env-password -u "$FTP_USERNAME" "ftp://$FTP_SERVER" <<EOF
+          set cmd:fail-exit true
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ssl:verify-certificate false
+          set net:timeout 30
+          set net:max-retries 3
+          mirror --reverse --delete --verbose --parallel=2 ./docs "$FTP_SERVER_DIR"
+          bye
+          EOF

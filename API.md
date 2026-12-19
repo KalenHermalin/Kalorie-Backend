@@ -1,12 +1,16 @@
 # Kalorie API Documentation
 
 ## Overview
-This is an internal API for the Kalorie fitness tracking app. The server is built in Go and deployed on Heroku via a pipeline with separate staging and production apps, each with its own database.
+This is an internal API for the Kalorie fitness tracking app. The server is built in Go and deployed on Heroku for production, with local development instances used for testing.
 
 ## Connection Information
 **Base URL (dev):** `http://192.168.118.216:8080/`
-**Base URL (Staging):** `https://staging.kalorie.fit/`
-**Base URL (Production):** `https://kalorie.fit/`
+**Base URL (Production):** `https://api.kalorie.fit/`
+
+The marketing/support/privacy site (`./docs`) is hosted statically on `https://kalorie.fit/` rather than served by the Go backend.
+
+### CORS
+Browser requests from allowed origins receive standard CORS headers (`Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`) and `204` preflight responses. Configure allowed browser origins via the comma-separated `CORS_ALLOWED_ORIGINS` environment variable (defaults to `https://kalorie.fit,https://www.kalorie.fit`). Non-browser clients such as the native iOS/Android mobile app and webhooks do not send an `Origin` header and pass through untouched.
 
 All request and response bodies are JSON unless stated otherwise. All timestamps are RFC 3339 strings
 (e.g. `2026-10-29T14:03:12.123456Z`). The server stores timestamps with **microsecond** precision, so
@@ -18,7 +22,7 @@ anything finer is rounded.
 Sign-in is handled by **Firebase Authentication** (Google, Apple and GitHub) in the app. The server never sees
 provider codes or passwords and issues no tokens of its own.
 
-Every endpoint under `/api/v1/` and `DELETE /api/auth/account` require the user's **Firebase ID token**:
+Every endpoint under `/v1/` and `DELETE /auth/account` require the user's **Firebase ID token**:
 
 | Header | Value | Description |
 |--------|-------|-------------|
@@ -26,15 +30,15 @@ Every endpoint under `/api/v1/` and `DELETE /api/auth/account` require the user'
 
 - Firebase ID tokens are valid for **1 hour**. The Firebase SDK refreshes them on its own; always read the current
   token from the SDK right before a request rather than storing it.
-- The account must already exist on the server: call [`POST /api/auth/login`](#login--sign-up) once after every
+- The account must already exist on the server: call [`POST /auth/login`](#login--sign-up) once after every
   Firebase sign-in. A valid Firebase token for a user the server doesn't know returns `ERR_SESSION_OVER`.
 - **Logging out** is done only in the app (Firebase sign-out). There is no server endpoint for it.
 
 The following endpoints do **not** require the `Authorization` header:
-- `POST /api/auth/login` (takes the Firebase ID token in the body instead)
-- `POST /api/waitlist`
-- `GET /api/system/health`
-- `POST /api/revenuecat` (called by RevenueCat, not the app; checked with a shared secret instead)
+- `POST /auth/login` (takes the Firebase ID token in the body instead)
+- `POST /waitlist`
+- `GET /system/health`
+- `POST /revenuecat` (called by RevenueCat, not the app; checked with a shared secret instead)
 
 ### Auth errors (any authenticated endpoint)
 | Status | Code | When | What the client should do |
@@ -42,7 +46,7 @@ The following endpoints do **not** require the `Authorization` header:
 | 401 | `ERR_UNAUTHORIZED` | No `Authorization` header | Send the Firebase ID token |
 | 400 | `ERR_AUTH_HEADER_MALFORMED` | Header isn't `Bearer <token>` | Fix the header format |
 | 401 | `ERR_INVALID_TOKEN` | Firebase ID token expired or invalid | Force-refresh the token in the Firebase SDK, then retry once. If the retry also returns `ERR_INVALID_TOKEN`, sign out of Firebase |
-| 401 | `ERR_SESSION_OVER` | No account on the server for this Firebase user (e.g. the account was deleted, or `/api/auth/login` was never called) | Sign out of Firebase and sign in again |
+| 401 | `ERR_SESSION_OVER` | No account on the server for this Firebase user (e.g. the account was deleted, or `/auth/login` was never called) | Sign out of Firebase and sign in again |
 | 500 | `ERR_INTERNAL_SERVER` | The server couldn't look up the account (e.g. database unavailable) | Retry later. **Do not** sign the user out: this is not an auth failure |
 
 ---
@@ -139,7 +143,7 @@ Each log in an egress request is saved in its own transaction, so one failing lo
 ### Authentication Endpoints
 
 #### Login / Sign up
-**Path:** `POST /api/auth/login`
+**Path:** `POST /auth/login`
 **Auth:** none (Firebase ID token in body)
 
 Call this once after every Firebase sign-in. It registers the user on the first call; after that it only refreshes
@@ -194,7 +198,7 @@ Firebase SDK:
   until it expires (up to 1 hour).
 
 #### Delete Account
-**Path:** `DELETE /api/auth/account`
+**Path:** `DELETE /auth/account`
 **Auth:** Firebase ID token
 
 Permanently deletes the user's account and all of its data (settings, weight logs, food logs, exercise logs) and
@@ -241,7 +245,7 @@ client retrying a delete that already went through should treat `ERR_SESSION_OVE
 ```
 
 #### Egress Sync Settings
-**Path:** `PUT /api/v1/settings/sync`
+**Path:** `PUT /v1/settings/sync`
 **Auth:** Firebase ID token
 
 Pushes the device's settings. They are saved only if `updated_at` is newer than the server's copy.
@@ -272,7 +276,7 @@ Pushes the device's settings. They are saved only if `updated_at` is newer than 
 | 500 | `ERR_INTERNAL_SERVER` | Server error |
 
 #### Ingress Sync Settings
-**Path:** `GET /api/v1/settings/sync?last_synced_at=<RFC 3339 timestamp>`
+**Path:** `GET /v1/settings/sync?last_synced_at=<RFC 3339 timestamp>`
 **Auth:** Firebase ID token
 
 Returns the server's settings if they changed after `last_synced_at` (or always, if `last_synced_at` is omitted).
@@ -327,7 +331,7 @@ Returns the server's settings if they changed after `last_synced_at` (or always,
   random ids need to re-key them locally the same way.
 
 #### Egress Sync Weight Logs
-**Path:** `PUT /api/v1/weight-logs/sync`
+**Path:** `PUT /v1/weight-logs/sync`
 **Auth:** Firebase ID token
 
 Pushes weight log changes. Each log is judged on its own (see [Sync model](#sync-model)).
@@ -382,7 +386,7 @@ position (0-based) in `weight_logs`:
 This is a client bug, not a sync conflict: fix the logs before retrying, or the same request will keep failing.
 
 #### Ingress Sync Weight Logs
-**Path:** `GET /api/v1/weight-logs/sync?last_synced_at=<RFC 3339 timestamp>`
+**Path:** `GET /v1/weight-logs/sync?last_synced_at=<RFC 3339 timestamp>`
 **Auth:** Firebase ID token
 
 Returns every weight log (including soft-deleted ones) with `updated_at` after `last_synced_at`, or all of them if
@@ -437,7 +441,7 @@ Returns every weight log (including soft-deleted ones) with `updated_at` after `
 Note the exact key spellings: `Time` (capital T) and `food-log_entries` (hyphen, then underscore).
 
 #### Egress Sync Food Logs
-**Path:** `PUT /api/v1/food-logs/sync`
+**Path:** `PUT /v1/food-logs/sync`
 **Auth:** Firebase ID token
 
 Pushes food log changes. Each food log and its entries are saved as one unit; read
@@ -472,7 +476,7 @@ Pushes food log changes. Each food log and its entries are saved as one unit; re
 | 500 | `ERR_INTERNAL_SERVER` | Server error not tied to a specific log |
 
 #### Ingress Sync Food Logs
-**Path:** `GET /api/v1/food-logs/sync?last_synced_at=<RFC 3339 timestamp>`
+**Path:** `GET /v1/food-logs/sync?last_synced_at=<RFC 3339 timestamp>`
 **Auth:** Firebase ID token
 
 Returns every food log (including soft-deleted ones), with all of its entries, whose `food_log.updated_at` is after
@@ -521,7 +525,7 @@ Returns every food log (including soft-deleted ones), with all of its entries, w
 ```
 
 #### Egress Sync Exercise Logs
-**Path:** `PUT /api/v1/exercise-logs/sync`
+**Path:** `PUT /v1/exercise-logs/sync`
 **Auth:** Firebase ID token
 
 Pushes exercise log changes. Each exercise log and its sets are saved as one unit; read
@@ -556,7 +560,7 @@ Pushes exercise log changes. Each exercise log and its sets are saved as one uni
 | 500 | `ERR_INTERNAL_SERVER` | Server error not tied to a specific log |
 
 #### Ingress Sync Exercise Logs
-**Path:** `GET /api/v1/exercise-logs/sync?last_synced_at=<RFC 3339 timestamp>`
+**Path:** `GET /v1/exercise-logs/sync?last_synced_at=<RFC 3339 timestamp>`
 **Auth:** Firebase ID token
 
 Returns every exercise log (including soft-deleted ones), with all of its sets, whose `exercise_log.updated_at` is
@@ -609,7 +613,7 @@ workout starts.
 - `created_at` is set by the first sync of a template; later syncs don't change it.
 
 #### Egress Sync Workout Templates
-**Path:** `PUT /api/v1/workout-templates/sync`
+**Path:** `PUT /v1/workout-templates/sync`
 **Auth:** Firebase ID token
 
 Pushes workout template changes. Each template is judged on its own (see [Sync model](#sync-model)).
@@ -644,7 +648,7 @@ sync endpoint.
 | 500 | `ERR_INTERNAL_SERVER` | Server error not tied to a specific template |
 
 #### Ingress Sync Workout Templates
-**Path:** `GET /api/v1/workout-templates/sync?last_synced_at=<RFC 3339 timestamp>`
+**Path:** `GET /v1/workout-templates/sync?last_synced_at=<RFC 3339 timestamp>`
 **Auth:** Firebase ID token
 
 Returns every workout template (including soft-deleted ones) with `updated_at` after `last_synced_at`, or all of them
@@ -693,7 +697,7 @@ templates).
 - `secondary_muscles` and `steps` are always arrays (`[]` when empty), never `null`. `steps` are in order.
 
 #### Search Exercises
-**Path:** `GET /api/v1/exercises/search?q=<query>&limit=<number>`
+**Path:** `GET /v1/exercises/search?q=<query>&limit=<number>`
 **Auth:** Firebase ID token
 
 Searches the catalog by exercise name and by common aliases (e.g. `rdl` finds Romanian Deadlift, `skullcrusher`
@@ -753,7 +757,7 @@ The only exception is a body that isn't valid JSON, which returns `400` without 
 value is always `3`; the app should hide the counter for them, using the RevenueCat SDK's entitlement state.
 
 #### Analyze Food
-**Path:** `POST /api/v1/analyze/food`
+**Path:** `POST /v1/analyze/food`
 **Auth:** Firebase ID token
 
 Estimates the nutrition of the food in a photo.
@@ -789,7 +793,7 @@ estimate). Omit it or send an empty string if there's nothing to add.
 | 500 | `ERR_INTERNAL_SERVER` | Server error |
 
 #### Analyze Label
-**Path:** `POST /api/v1/analyze/label`
+**Path:** `POST /v1/analyze/label`
 **Auth:** Firebase ID token
 
 Reads the nutrition values from a photo of a nutrition label.
@@ -844,7 +848,7 @@ user's premium expiry date and uses it to lift the [daily scan limit](#daily-sca
 - Use the RevenueCat SDK's entitlement state for the UI (paywall, badges). The server does not return premium status.
 
 #### Refresh Premium
-**Path:** `POST /api/v1/refresh/me`
+**Path:** `POST /v1/me/entitlement/refresh`
 **Auth:** Firebase ID token
 
 Asks RevenueCat for the user's current subscription and updates the server's copy. Call it:
@@ -868,7 +872,7 @@ Asks RevenueCat for the user's current subscription and updates the server's cop
 | 500 | `ERR_INTERNAL_SERVER` | Server error (including a misconfigured RevenueCat key) |
 
 #### RevenueCat Webhook
-**Path:** `POST /api/revenuecat`
+**Path:** `POST /revenuecat`
 **Auth:** shared secret (server-to-server; **not called by the app**)
 
 Configured in the RevenueCat dashboard (Integrations → Webhooks). Documented here for whoever sets it up.
@@ -918,7 +922,7 @@ Configured in the RevenueCat dashboard (Integrations → Webhooks). Documented h
 ### Waitlist Endpoints
 
 #### Remind Me
-**Path:** `POST /api/waitlist`
+**Path:** `POST /waitlist`
 **Auth:** none
 
 Adds an email address to the release waitlist. No email is sent automatically yet; addresses are exported and
@@ -944,7 +948,7 @@ emailed manually later.
 ### System Endpoints
 
 #### Health
-**Path:** `GET /api/system/health`
+**Path:** `GET /system/health`
 **Auth:** none
 
 Simple health check.

@@ -7,6 +7,7 @@ import (
 	"main/internal/database"
 	"main/internal/handlers"
 	"main/internal/llm"
+	"main/internal/middlewares"
 	"main/internal/service"
 	"main/internal/store"
 	"main/internal/utils"
@@ -107,24 +108,35 @@ func main() {
 	revenueCatHandler := handlers.NewRevenueCatHandler(revenueCatService, revenueCatWebhookSecret)
 	// Setting up System
 	systemHandler := handlers.NewSystemHander()
-	// Setting up Docs Handler (static marketing/support/privacy pages)
-	docsHandler := handlers.NewDocsHandler("./docs", remindStore)
+	// Setting up Waitlist Handler
+	waitlistHandler := handlers.NewWaitlistHandler(remindStore)
+	// Setting up Admin Handler
+	adminHandler := handlers.NewAdminHandler(*exerciseService)
 	addr, ok := os.LookupEnv("PORT")
 	if !ok {
 		slog.Error("Error: Missing env variable", "key", "PORT")
 		os.Exit(1)
 	}
+	allowedOrigins := middlewares.ParseAllowedOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	adminPassword, ok := os.LookupEnv("ADMIN_PASSWORD")
+	if !ok {
+		slog.Error("Error: Missing env variable", "key", "ADMIN_PASSWORD")
+		os.Exit(1)
+	}
 	// Initalizing Application
 	app := application{
 		config: config{
-			addr: "0.0.0.0:" + addr,
+			addr:           "0.0.0.0:" + addr,
+			allowedOrigins: allowedOrigins,
+			adminPassword:  []byte(adminPassword),
 		},
 		authHandler:        *authHandler,
 		llmHandler:         *llmHandler,
 		systemHandler:      *systemHandler,
 		userHandler:        *userHandler,
 		exerciseHandler:    *exerciseHandler,
-		docsHandler:        *docsHandler,
+		waitlistHandler:    *waitlistHandler,
+		adminHandler:       *adminHandler,
 		revenueCatHandler:  revenueCatHandler,
 		firebaseAuthClient: authClient,
 

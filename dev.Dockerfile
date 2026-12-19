@@ -14,4 +14,4 @@ RUN go mod download
 EXPOSE 8080
 
 # Start air using your config file
-CMD ["air", "-c", ".air.toml"]
+CMD ["sh", "-c", "go run ./cmd/migrate && exec air -c .air.toml"]
