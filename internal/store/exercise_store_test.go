@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"main/internal/models"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -186,4 +188,345 @@ func TestSearchExercisesScansAllFields(t *testing.T) {
 	assert.NotEmpty(t, e.Steps)
 	assert.False(t, e.CreatedAt.IsZero())
 	assert.False(t, e.UpdatedAt.IsZero())
+}
+
+// --- Admin Exercise Store Integration Tests ---
+
+func cleanupExercise(t *testing.T, id string) {
+	t.Helper()
+	t.Cleanup(func() {
+		_, err := testDB.Exec(`DELETE FROM exercises WHERE id = $1`, id)
+		require.NoError(t, err)
+	})
+}
+
+func TestGetAllExercises(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	all, err := exerciseStore.GetAllExercises(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, all, 198)
+
+	// Verify ordering matches Postgres's ORDER BY name (independent of DB locale collation).
+	rows, err := testDB.Query(`SELECT id FROM exercises WHERE deleted_at IS NULL ORDER BY name`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var wantIDs []string
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		wantIDs = append(wantIDs, id)
+	}
+	require.NoError(t, rows.Err())
+
+	gotIDs := make([]string, len(all))
+	for i, ex := range all {
+		gotIDs[i] = ex.ID
+	}
+	assert.Equal(t, wantIDs, gotIDs)
+
+	var rdl *models.AdminExercise
+	for _, ex := range all {
+		if ex.ID == "romanian-deadlift" {
+			rdl = ex
+			break
+		}
+	}
+	require.NotNil(t, rdl)
+	assert.Contains(t, rdl.Aliases, "rdl")
+}
+
+func TestGetAllExercisesSkipsDeleted(t *testing.T) {
+	_, err := testDB.Exec(`UPDATE exercises SET deleted_at = now() WHERE id = 'romanian-deadlift'`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := testDB.Exec(`UPDATE exercises SET deleted_at = NULL WHERE id = 'romanian-deadlift'`)
+		require.NoError(t, err)
+	})
+
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	all, err := exerciseStore.GetAllExercises(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, all, 197)
+	for _, ex := range all {
+		assert.NotEqual(t, "romanian-deadlift", ex.ID)
+	}
+}
+
+func TestGetExercisesWithLimit(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	all, err := exerciseStore.GetAllExercises(context.Background())
+	require.NoError(t, err)
+
+	results, err := exerciseStore.GetExercises(context.Background(), 5)
+	require.NoError(t, err)
+	require.Len(t, results, 5)
+	for i := range results {
+		assert.Equal(t, all[i].ID, results[i].ID)
+	}
+}
+
+func TestCreateExerciseWithAliases(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	id := "test-landmine-press"
+	cleanupExercise(t, id)
+
+	input := &models.AdminExercise{
+		ID:               id,
+		Name:             "Test Landmine Press",
+		Equipment:        "barbell",
+		PrimaryMuscle:    "front_delts",
+		SecondaryMuscles: []string{"triceps", "abs"},
+		Steps:            []string{"Hold the barbell sleeve at shoulder height.", "Press upward and forward."},
+		Aliases:          []string{"test half kneeling press", "test one arm landmine"},
+	}
+
+	var created *models.AdminExercise
+	err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+		var txErr error
+		created, txErr = exerciseStore.CreateExercise(context.Background(), tx, input)
+		return txErr
+	})
+	require.NoError(t, err)
+	require.NotNil(t, created)
+
+	assert.Equal(t, id, created.ID)
+	assert.Equal(t, "Test Landmine Press", created.Name)
+	assert.Equal(t, "barbell", created.Equipment)
+	assert.Equal(t, "front_delts", created.PrimaryMuscle)
+	assert.Equal(t, []string{"triceps", "abs"}, created.SecondaryMuscles)
+	assert.Equal(t, []string{"Hold the barbell sleeve at shoulder height.", "Press upward and forward."}, created.Steps)
+	assert.Equal(t, []string{"test half kneeling press", "test one arm landmine"}, created.Aliases)
+	assert.False(t, created.CreatedAt.IsZero())
+	assert.False(t, created.UpdatedAt.IsZero())
+
+	// Immediately searchable by alias in SearchExercises.
+	ids := searchIDs(t, "test one arm landmine", 10)
+	assert.Contains(t, ids, id)
+}
+
+func TestCreateExerciseWithoutAliases(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	id := "test-no-alias-exercise"
+	cleanupExercise(t, id)
+
+	input := &models.AdminExercise{
+		ID:               id,
+		Name:             "Test No Alias Exercise",
+		Equipment:        "bodyweight",
+		PrimaryMuscle:    "abs",
+		SecondaryMuscles: []string{},
+		Steps:            []string{},
+		Aliases:          []string{},
+	}
+
+	var created *models.AdminExercise
+	err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+		var txErr error
+		created, txErr = exerciseStore.CreateExercise(context.Background(), tx, input)
+		return txErr
+	})
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.NotNil(t, created.Aliases)
+	assert.Empty(t, created.Aliases)
+}
+
+func TestCreateExerciseConflictsAndRollback(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+
+	t.Run("duplicate ID returns ErrExerciseIDConflict", func(t *testing.T) {
+		input := &models.AdminExercise{
+			ID:               "barbell-bench-press",
+			Name:             "Unique Name For Duplicate ID Test",
+			Equipment:        "barbell",
+			PrimaryMuscle:    "chest",
+			SecondaryMuscles: []string{},
+			Steps:            []string{},
+			Aliases:          []string{},
+		}
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.CreateExercise(context.Background(), tx, input)
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrExerciseIDConflict)
+	})
+
+	t.Run("duplicate case-insensitive name returns ErrExerciseNameConflict", func(t *testing.T) {
+		id := "test-dup-name-id"
+		cleanupExercise(t, id)
+		input := &models.AdminExercise{
+			ID:               id,
+			Name:             "BARBELL BENCH PRESS",
+			Equipment:        "barbell",
+			PrimaryMuscle:    "chest",
+			SecondaryMuscles: []string{},
+			Steps:            []string{},
+			Aliases:          []string{},
+		}
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.CreateExercise(context.Background(), tx, input)
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrExerciseNameConflict)
+	})
+
+	t.Run("duplicate alias returns ErrExerciseAliasesConflict and rolls back exercise insert", func(t *testing.T) {
+		id := "test-alias-conflict-rollback"
+		cleanupExercise(t, id)
+		input := &models.AdminExercise{
+			ID:               id,
+			Name:             "Test Alias Conflict Rollback",
+			Equipment:        "barbell",
+			PrimaryMuscle:    "hamstrings",
+			SecondaryMuscles: []string{},
+			Steps:            []string{},
+			Aliases:          []string{"rdl"}, // already owned by romanian-deadlift
+		}
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.CreateExercise(context.Background(), tx, input)
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrExerciseAliasesConflict)
+
+		// Verify transaction rolled back and did not leave an orphan exercise row.
+		var count int
+		require.NoError(t, testDB.QueryRow(`SELECT count(*) FROM exercises WHERE id = $1`, id).Scan(&count))
+		assert.Equal(t, 0, count)
+	})
+}
+
+func TestUpdateExerciseAndAliases(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+	id := "test-update-exercise"
+	cleanupExercise(t, id)
+
+	initial := &models.AdminExercise{
+		ID:               id,
+		Name:             "Test Update Initial",
+		Equipment:        "dumbbell",
+		PrimaryMuscle:    "biceps",
+		SecondaryMuscles: []string{"forearms"},
+		Steps:            []string{"Curl up."},
+		Aliases:          []string{"test old alias", "test kept alias"},
+	}
+
+	var created *models.AdminExercise
+	err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+		var txErr error
+		created, txErr = exerciseStore.CreateExercise(context.Background(), tx, initial)
+		return txErr
+	})
+	require.NoError(t, err)
+
+	// Update fields and replace aliases (remove old, keep one, add new).
+	updatedInput := &models.AdminExercise{
+		ID:               id,
+		Name:             "Test Update Renamed",
+		Equipment:        "cable",
+		PrimaryMuscle:    "triceps",
+		SecondaryMuscles: []string{"chest"},
+		Steps:            []string{"Push down.", "Return slowly."},
+		Aliases:          []string{"test kept alias", "test new alias"},
+	}
+
+	var updated *models.AdminExercise
+	err = exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+		var txErr error
+		updated, txErr = exerciseStore.UpdateExercise(context.Background(), tx, updatedInput)
+		return txErr
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Test Update Renamed", updated.Name)
+	assert.Equal(t, "cable", updated.Equipment)
+	assert.Equal(t, "triceps", updated.PrimaryMuscle)
+	assert.Equal(t, []string{"chest"}, updated.SecondaryMuscles)
+	assert.Equal(t, []string{"Push down.", "Return slowly."}, updated.Steps)
+	assert.Equal(t, []string{"test kept alias", "test new alias"}, updated.Aliases)
+	assert.Equal(t, created.CreatedAt, updated.CreatedAt, "created_at must be preserved on update")
+	assert.False(t, updated.UpdatedAt.Before(created.UpdatedAt))
+
+	// Old alias should be deleted from exercise_aliases.
+	var oldAliasCount int
+	require.NoError(t, testDB.QueryRow(`SELECT count(*) FROM exercise_aliases WHERE alias = 'test old alias'`).Scan(&oldAliasCount))
+	assert.Equal(t, 0, oldAliasCount)
+
+	// Clearing all aliases should succeed and leave 0 aliases.
+	updatedInput.Aliases = []string{}
+	err = exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+		var txErr error
+		updated, txErr = exerciseStore.UpdateExercise(context.Background(), tx, updatedInput)
+		return txErr
+	})
+	require.NoError(t, err)
+	assert.Empty(t, updated.Aliases)
+}
+
+func TestUpdateExerciseErrors(t *testing.T) {
+	exerciseStore := NewPostgressExerciseStore(testDB)
+
+	t.Run("non-existent ID returns ErrNotFound", func(t *testing.T) {
+		input := &models.AdminExercise{
+			ID:               "does-not-exist-xyz",
+			Name:             "Does Not Exist",
+			Equipment:        "barbell",
+			PrimaryMuscle:    "chest",
+			SecondaryMuscles: []string{},
+			Steps:            []string{},
+			Aliases:          []string{},
+		}
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.UpdateExercise(context.Background(), tx, input)
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrNotFound)
+	})
+
+	t.Run("renaming to existing exercise name returns ErrExerciseNameConflict", func(t *testing.T) {
+		id := "test-update-name-conflict"
+		cleanupExercise(t, id)
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.CreateExercise(context.Background(), tx, &models.AdminExercise{
+				ID: id, Name: "Test Unique Original", Equipment: "barbell", PrimaryMuscle: "chest",
+				SecondaryMuscles: []string{}, Steps: []string{}, Aliases: []string{},
+			})
+			return txErr
+		})
+		require.NoError(t, err)
+
+		err = exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.UpdateExercise(context.Background(), tx, &models.AdminExercise{
+				ID: id, Name: "barbell bench press", Equipment: "barbell", PrimaryMuscle: "chest",
+				SecondaryMuscles: []string{}, Steps: []string{}, Aliases: []string{},
+			})
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrExerciseNameConflict)
+	})
+
+	t.Run("conflicting alias returns ErrExerciseAliasesConflict and preserves old aliases", func(t *testing.T) {
+		id := "test-update-alias-rollback"
+		cleanupExercise(t, id)
+		err := exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.CreateExercise(context.Background(), tx, &models.AdminExercise{
+				ID: id, Name: "Test Alias Rollback Target", Equipment: "barbell", PrimaryMuscle: "chest",
+				SecondaryMuscles: []string{}, Steps: []string{}, Aliases: []string{"test safe alias"},
+			})
+			return txErr
+		})
+		require.NoError(t, err)
+
+		err = exerciseStore.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, txErr := exerciseStore.UpdateExercise(context.Background(), tx, &models.AdminExercise{
+				ID: id, Name: "Test Alias Rollback Target", Equipment: "barbell", PrimaryMuscle: "chest",
+				SecondaryMuscles: []string{}, Steps: []string{}, Aliases: []string{"rdl"},
+			})
+			return txErr
+		})
+		assert.ErrorIs(t, err, ErrExerciseAliasesConflict)
+
+		// Verify the old alias is still intact after rollback.
+		var alias string
+		require.NoError(t, testDB.QueryRow(`SELECT alias FROM exercise_aliases WHERE exercise_id = $1`, id).Scan(&alias))
+		assert.Equal(t, "test safe alias", alias)
+	})
 }
