@@ -94,7 +94,7 @@
 
 ## Analyze (LLM)
 
-- [ ] Add server-side scan limits for analyze endpoints
+- [x] Add server-side scan limits for analyze endpoints
 - [ ] Refactor analyze food/label into one path
 - [ ] Refactor shared request setup in Gemini provider
 - [x] Fix Gemini provider discarding the underlying error (`ProviderError`, unmarshal)

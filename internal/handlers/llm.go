@@ -8,6 +8,7 @@ import (
 	"main/internal/service"
 	"main/internal/utils"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -31,7 +32,8 @@ func (handler *LLMHandler) AnalyzeFoodHandler(writer http.ResponseWriter, reques
 	ctx := request.Context()
 	ctx, cancel := context.WithTimeout(ctx, time.Second*30)
 	defer cancel()
-	payload, err := handler.llmService.AnalyzeFood(ctx, &requestData)
+	payload, remaining, err := handler.llmService.AnalyzeFood(ctx, &requestData)
+	writer.Header().Add("X-Scans-Remaining", strconv.Itoa(remaining))
 	if err != nil {
 		return err
 	}
@@ -53,7 +55,8 @@ func (handler *LLMHandler) AnalyzeLabelHandler(writer http.ResponseWriter, reque
 	ctx, cancel := context.WithTimeout(ctx, time.Second*30)
 	defer cancel()
 
-	payload, err := handler.llmService.AnalyzeLabel(ctx, &requestData)
+	payload, remaining, err := handler.llmService.AnalyzeLabel(ctx, &requestData)
+	writer.Header().Add("X-Scans-Remaining", strconv.Itoa(remaining))
 	if err != nil {
 		return err
 	}

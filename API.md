@@ -34,10 +34,13 @@ Every endpoint under `/v1/` and `DELETE /auth/account` require the user's **Fire
   Firebase sign-in. A valid Firebase token for a user the server doesn't know returns `ERR_SESSION_OVER`.
 - **Logging out** is done only in the app (Firebase sign-out). There is no server endpoint for it.
 
-The following endpoints do **not** require the `Authorization` header:
+The following endpoints do **not** require a Firebase ID token in `Authorization`:
 - `POST /auth/login` (takes the Firebase ID token in the body instead)
 - `POST /waitlist`
 - `GET /system/health`
+- `POST /revenuecat` (called by RevenueCat, not the app; checked with a shared secret instead)
+- `GET /admin/` and `GET /admin/*` (serves the static Admin UI assets)
+- `GET /admin/exercises`, `POST /admin/exercises`, `PUT /admin/exercises/{id}` (checked with `Authorization: Bearer <ADMIN_PASSWORD>` instead)
 
 ### Auth errors (any authenticated endpoint)
 | Status | Code | When | What the client should do |
@@ -63,7 +66,7 @@ Every error response has the same shape:
 ```
 - `code` is machine-readable and stable. **Clients should branch on `code`, not on `message` or the HTTP status.**
 - `message` is human-readable and safe to show to the user.
-- `fields` is only present on some `400` responses, to say which part of the request was invalid. It is omitted otherwise.
+- `fields` is only present on some `400` and `409` responses, to say which part of the request was invalid or conflicted. It is omitted otherwise.
 - Internal details (database errors, provider errors) are never sent to the client; they are only logged on the server.
 
 ### Error codes
@@ -74,12 +77,16 @@ Every error response has the same shape:
 | `ERR_MAX_BATCH_SIZE` | 400 | Too many items in one sync request. |
 | `ERR_NO_FOOD` | 400 | No food was found in the image. |
 | `ERR_NO_LABEL` | 400 | No nutrition label was found in the image. |
-| `ERR_UNAUTHORIZED` | 401 | No Firebase ID token was sent. |
+| `ERR_UNAUTHORIZED` | 401 | Missing or invalid credentials (no Firebase ID token, invalid admin password, or wrong RevenueCat webhook secret). |
 | `ERR_INVALID_TOKEN` | 401 | The Firebase ID token is expired or invalid. Force-refresh it in the Firebase SDK and retry. |
 | `ERR_SESSION_OVER` | 401 | The server has no account for this Firebase user (deleted, or never signed in). Sign in again. |
-| `ERR_CONFLICT` | 409 | The email is already on the waitlist. |
+| `ERR_NOT_FOUND` | 404 | The requested resource could not be found (e.g. updating a non-existent exercise). |
+| `ERR_CONFLICT` | 409 | Resource conflict (waitlist email already exists, or exercise `id`, `name`, or `aliases` already exist; exercise conflicts include `fields`). |
+| `ERR_SCAN_LIMIT_REACHED` | 429 | The free daily scan limit is used up. Show the paywall. |
 | `ERR_INTERNAL_SERVER` | 500 | Unexpected server error. Safe to retry later. |
+| `ERR_BAD_GATEWAY` | 502 | RevenueCat could not be reached or returned an error. Retry later. |
 | `ERR_LLM_PROVIDER` | 503 | The AI provider is temporarily down. Retry later. |
+| `ERR_SERVICE_UNAVAILABLE` | 503 | A dependency (database or RevenueCat) is temporarily unavailable. Retry later. |
 
 ---
 
@@ -168,6 +175,8 @@ recreated by signing in with an old token.
 ```
 - `user_id` is the server's id for this user. It is **not** the Firebase uid. It is the user id used to build weight
   log ids (see [Weight Log Endpoints](#weight-log-endpoints)), so store it on the device.
+- `user_id` is also the RevenueCat app user id: call `Purchases.logIn(user_id)` before showing the paywall or
+  restoring purchases. See [Premium Endpoints](#premium-endpoints).
 - The same `user_id` is returned on every sign-in for the same Firebase user.
 
 **Errors:**
@@ -730,6 +739,26 @@ Ties are broken by how similar the text is, then by name. Each exercise appears 
 ### Analysis Endpoints
 Both endpoints send the image to an AI model and can take several seconds. The server gives up after **30 seconds**.
 
+#### Daily scan limit
+Free users get **3 scans per day**, shared between Analyze Food and Analyze Label. Premium users (see
+[Premium Endpoints](#premium-endpoints)) are not limited.
+- A "day" is a **UTC** calendar day. The count resets at 00:00 UTC, not at the user's local midnight.
+- A scan is counted when the request reaches the AI model. If the analysis then fails (`ERR_NO_FOOD`,
+  `ERR_NO_LABEL`, `ERR_LLM_PROVIDER`, `ERR_INTERNAL_SERVER`), the scan is given back.
+- Requests rejected before that (invalid JSON, no picture, auth errors) do not use a scan.
+- Once the limit is reached, both endpoints return `429 ERR_SCAN_LIMIT_REACHED` without calling the model.
+- Premium is checked on the server, from its own copy of the user's subscription. Right after a purchase, call
+  [Refresh Premium](#refresh-premium) so the server knows about it before the next scan.
+
+**Response header:** every response from these endpoints, success or error, includes:
+
+| Header | Value |
+|--------|-------|
+| `X-Scans-Remaining` | Free scans left today, as an integer (`0`–`3`). |
+
+The only exception is a body that isn't valid JSON, which returns `400` without the header. For premium users the
+value is always `3`; the app should hide the counter for them, using the RevenueCat SDK's entitlement state.
+
 #### Analyze Food
 **Path:** `POST /v1/analyze/food`
 **Auth:** Firebase ID token
@@ -760,9 +789,10 @@ estimate). Omit it or send an empty string if there's nothing to add.
 | Status | Code | When |
 |--------|------|------|
 | 400 | `ERR_INVALID_REQUEST` | Body is not valid JSON, `picture` is not valid base64, or no picture was sent |
-| 400 | `ERR_NO_FOOD` | No food was found in the image |
+| 400 | `ERR_NO_FOOD` | No food was found in the image (scan given back) |
 | 4xx | see [Auth errors](#auth-errors-any-authenticated-endpoint) | Missing or invalid token |
-| 503 | `ERR_LLM_PROVIDER` | The AI provider failed, timed out, or is unavailable |
+| 429 | `ERR_SCAN_LIMIT_REACHED` | The free daily scan limit is used up (see [Daily scan limit](#daily-scan-limit)) |
+| 503 | `ERR_LLM_PROVIDER` | The AI provider failed, timed out, or is unavailable (scan given back) |
 | 500 | `ERR_INTERNAL_SERVER` | Server error |
 
 #### Analyze Label
@@ -794,9 +824,196 @@ Reads the nutrition values from a photo of a nutrition label.
 | Status | Code | When |
 |--------|------|------|
 | 400 | `ERR_INVALID_REQUEST` | Body is not valid JSON, `picture` is not valid base64, or no picture was sent |
-| 400 | `ERR_NO_LABEL` | No nutrition label was found in the image |
+| 400 | `ERR_NO_LABEL` | No nutrition label was found in the image (scan given back) |
 | 4xx | see [Auth errors](#auth-errors-any-authenticated-endpoint) | Missing or invalid token |
-| 503 | `ERR_LLM_PROVIDER` | The AI provider failed, timed out, or is unavailable |
+| 429 | `ERR_SCAN_LIMIT_REACHED` | The free daily scan limit is used up (see [Daily scan limit](#daily-scan-limit)) |
+| 503 | `ERR_LLM_PROVIDER` | The AI provider failed, timed out, or is unavailable (scan given back) |
+| 500 | `ERR_INTERNAL_SERVER` | Server error |
+
+---
+
+### Premium Endpoints
+Subscriptions are sold through **RevenueCat**. RevenueCat is the source of truth; the server keeps a copy of each
+user's premium expiry date and uses it to lift the [daily scan limit](#daily-scan-limit).
+
+**How the server's copy stays current:**
+- RevenueCat calls the server's [webhook](#revenuecat-webhook) on every purchase, renewal, cancellation, refund,
+  expiry and transfer. The server then asks RevenueCat for the user's current state and stores it.
+- The app can ask for the same check right away with [Refresh Premium](#refresh-premium), so it doesn't have to wait
+  for the webhook.
+- Premium ends at the stored expiry date even if no webhook arrives. Cancelling auto-renew keeps premium until the
+  end of the paid period; a refund ends it immediately.
+
+**App requirements:**
+- Call `Purchases.logIn(user_id)` with the `user_id` from [Login / Sign up](#login--sign-up) before any purchase or
+  restore. Purchases made under an anonymous RevenueCat id are ignored by the server until they are linked to the
+  user's `user_id`.
+- Use the RevenueCat SDK's entitlement state for the UI (paywall, badges). The server does not return premium status.
+
+#### Refresh Premium
+**Path:** `POST /v1/me/entitlement/refresh`
+**Auth:** Firebase ID token
+
+Asks RevenueCat for the user's current subscription and updates the server's copy. Call it:
+- after a purchase or restore succeeds in the RevenueCat SDK;
+- when the SDK says the user is premium but a scan returns `ERR_SCAN_LIMIT_REACHED` (then retry the scan once).
+
+**Request Body:** none.
+
+**Success (204 No Content):** Empty body.
+- Calls are limited to **one RevenueCat check per user every 30 seconds**. A call inside that window also returns
+  `204` without checking again, so it is safe to call more often than needed.
+- A failed check does not start the 30-second window; retrying straight away checks again.
+
+**Errors:**
+| Status | Code | When |
+|--------|------|------|
+| 4xx | see [Auth errors](#auth-errors-any-authenticated-endpoint) | Missing or invalid token |
+| 401 | `ERR_SESSION_OVER` | The account no longer exists on the server |
+| 502 | `ERR_BAD_GATEWAY` | RevenueCat could not be reached or returned a server error. Retry later |
+| 503 | `ERR_SERVICE_UNAVAILABLE` | RevenueCat rate-limited the server, or the database is unavailable. Retry later |
+| 500 | `ERR_INTERNAL_SERVER` | Server error (including a misconfigured RevenueCat key) |
+
+#### RevenueCat Webhook
+**Path:** `POST /revenuecat`
+**Auth:** shared secret (server-to-server; **not called by the app**)
+
+Configured in the RevenueCat dashboard (Integrations → Webhooks). Documented here for whoever sets it up.
+The server compares RevenueCat v2 `active_entitlements.items[].entitlement_id` against `REVENUECAT_ENTITLEMENT_ID`, which must be set to RevenueCat's internal v2 entitlement ID (starting with `entl...`), not the human-readable lookup key.
+
+**Headers:**
+| Header | Value |
+|--------|-------|
+| Authorization | The value of the server's `REVENUECAT_WEBHOOK_SECRET`, exactly as configured. No `Bearer` prefix. |
+
+**Request Body:** a RevenueCat webhook event. The server reads only these fields:
+```JSON
+{
+    "api_version": string,
+    "event": {
+        "id": string,
+        "type": string,
+        "environment": "PRODUCTION" | "SANDBOX",
+        "app_user_id": string,
+        "original_app_user_id": string,
+        "aliases": [ string, ... ],
+        "transferred_from": [ string, ... ],
+        "transferred_to": [ string, ... ]
+    }
+}
+```
+**Behaviour:**
+- `TEST` events are acknowledged and ignored.
+- `TRANSFER` events re-check every user in `transferred_from` and `transferred_to`, so the old owner loses premium and
+  the new owner gets it.
+- Every other event type re-checks `app_user_id`.
+- Ids that are not a server `user_id` (UUID), such as `$RCAnonymousID:...`, are skipped.
+- Users that no longer exist on the server are skipped.
+- `SANDBOX` events are processed like production ones.
+
+**Responses:**
+| Status | When | RevenueCat retries? |
+|--------|------|---------------------|
+| 200 | Processed, ignored (`TEST`), or skipped (unknown or deleted user) | No |
+| 400 | Body is not valid JSON | Yes |
+| 401 | Missing or wrong `Authorization` value | Yes |
+| 502 | RevenueCat's API could not be reached or returned a server error | Yes |
+| 503 | RevenueCat rate-limited the server, or the database is unavailable | Yes |
+| 500 | Server error | Yes |
+
+---
+
+### Admin Endpoints
+Internal exercise catalog management used by the embedded Admin UI (not called by the mobile app).
+
+**Admin UI:**
+- `GET /admin/` and `GET /admin/*` serve the embedded static Admin UI (`index.html`, `admin.css`, `admin.js`) without auth, with `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store`.
+- `GET /admin` redirects (`301 Moved Permanently`) to `/admin/`.
+
+**Admin API Auth:**
+All `/admin/exercises` endpoints require the server's `ADMIN_PASSWORD` in the `Authorization` header:
+
+| Header | Value |
+|--------|-------|
+| Authorization | `Bearer <ADMIN_PASSWORD>` |
+
+Missing or invalid passwords return `401 ERR_UNAUTHORIZED`; a malformed header returns `400 ERR_AUTH_HEADER_MALFORMED`.
+
+#### Admin Exercise object
+```JSON
+{
+    "id": string (lowercase kebab-case, 1-100 chars, e.g. "barbell-bench-press"),
+    "name": string (2-100 chars),
+    "equipment": string,
+    "primary_muscle": string,
+    "secondary_muscles": [ string, ... ],
+    "steps": [ string, ... ],
+    "aliases": [ string, ... ],
+    "created_at": string (RFC 3339, server-managed),
+    "updated_at": string (RFC 3339, server-managed)
+}
+```
+- **Allowed `equipment` values:** `bodyweight`, `barbell`, `dumbbell`, `kettlebell`, `ez_bar`, `trap_bar`, `medicine_ball`, `cable`, `machine`, `smith_machine`, `pull_up_bar`, `resistance_band`, `other`.
+- **Allowed muscle values (`primary_muscle` and `secondary_muscles`):** `chest`, `front_delts`, `side_delts`, `rear_delts`, `biceps`, `triceps`, `forearms`, `traps`, `lats`, `upper_back`, `lower_back`, `abs`, `obliques`, `hip_flexors`, `glutes`, `quads`, `hamstrings`, `adductors`, `abductors`, `calves`.
+- `secondary_muscles` cannot include `primary_muscle`.
+- Inputs are normalized before saving: `id`, `equipment`, `primary_muscle`, and `aliases` are trimmed and lowercased; empty/duplicate aliases and empty steps are dropped.
+
+#### List Exercises
+**Path:** `GET /admin/exercises?limit=<number>`
+**Auth:** Admin password
+
+Returns exercises from the catalog, including their `aliases`.
+
+**Query Parameters:**
+- `limit` (optional): positive integer (capped at `50`). Omit or pass `0` to return all exercises.
+
+**Success (200 OK):** JSON array of [Admin Exercise](#admin-exercise-object) objects.
+
+**Errors:**
+| Status | Code | When |
+|--------|------|------|
+| 400 | `ERR_INVALID_REQUEST` | `limit` is not a valid integer or is negative (includes `fields`) |
+| 400 | `ERR_AUTH_HEADER_MALFORMED` | Header isn't `Bearer <password>` |
+| 401 | `ERR_UNAUTHORIZED` | Missing or wrong admin password |
+| 500 | `ERR_INTERNAL_SERVER` | Server error |
+
+#### Create Exercise
+**Path:** `POST /admin/exercises`
+**Auth:** Admin password
+
+Creates a new exercise and its aliases in a single transaction.
+
+**Request Body:** [Admin Exercise](#admin-exercise-object) (`created_at` and `updated_at` are ignored).
+
+**Success (201 Created):** The created [Admin Exercise](#admin-exercise-object) object.
+
+**Errors:**
+| Status | Code | When |
+|--------|------|------|
+| 400 | `ERR_INVALID_REQUEST` | Malformed/missing body or validation failure (includes `fields`) |
+| 400 | `ERR_AUTH_HEADER_MALFORMED` | Header isn't `Bearer <password>` |
+| 401 | `ERR_UNAUTHORIZED` | Missing or wrong admin password |
+| 409 | `ERR_CONFLICT` | An exercise with the same `id`, `name`, or one of its `aliases` already exists (includes `fields`) |
+| 500 | `ERR_INTERNAL_SERVER` | Server error |
+
+#### Update Exercise
+**Path:** `PUT /admin/exercises/{id}`
+**Auth:** Admin password
+
+Updates an existing exercise and replaces its aliases in a single transaction. The `{id}` path parameter overrides any `id` in the body.
+
+**Request Body:** [Admin Exercise](#admin-exercise-object) (`created_at` and `updated_at` are ignored).
+
+**Success (200 OK):** The updated [Admin Exercise](#admin-exercise-object) object.
+
+**Errors:**
+| Status | Code | When |
+|--------|------|------|
+| 400 | `ERR_INVALID_REQUEST` | Malformed/missing body or validation failure (includes `fields`) |
+| 400 | `ERR_AUTH_HEADER_MALFORMED` | Header isn't `Bearer <password>` |
+| 401 | `ERR_UNAUTHORIZED` | Missing or wrong admin password |
+| 404 | `ERR_NOT_FOUND` | No exercise exists with `{id}` |
+| 409 | `ERR_CONFLICT` | Another exercise already uses the `name` or one of the `aliases` (includes `fields`) |
 | 500 | `ERR_INTERNAL_SERVER` | Server error |
 
 ---

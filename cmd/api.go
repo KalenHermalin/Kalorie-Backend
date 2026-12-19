@@ -25,6 +25,7 @@ type application struct {
 	exerciseHandler    handlers.ExerciseHandler
 	waitlistHandler    handlers.WaitlistHandler
 	adminHandler       handlers.AdminHandler
+	revenueCatHandler  *handlers.RevenueCatHandler
 	firebaseAuthClient *auth.Client
 	authLookup         models.AuthLookUp
 }
@@ -47,16 +48,17 @@ func (app *application) mount() http.Handler {
 
 	mux.Get("/system/health", app.systemHandler.HealthHandler)
 	mux.Post("/waitlist", handlers.Handle(app.waitlistHandler.RemindMe))
+	mux.Post("/revenuecat", handlers.Handle(app.revenueCatHandler.RevenueCatWebhook))
 	mux.Route("/auth", func(r chi.Router) {
 		r.Post("/login", handlers.Handle(app.authHandler.HandleLoginSignup))
 		r.Group(func(r chi.Router) {
 			r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
 			r.Delete("/account", handlers.Handle(app.authHandler.HandleDeleteUser))
-
 		})
 	})
 	mux.Route("/v1", func(r chi.Router) {
 		r.Use(middlewares.Auth(app.firebaseAuthClient, app.authLookup))
+		r.Post("/me/entitlement/refresh", handlers.Handle(app.revenueCatHandler.RefreshEntitlements))
 
 		r.Put("/settings/sync", handlers.Handle(app.userHandler.EgressSyncSettings))
 		r.Get("/settings/sync", handlers.Handle(app.userHandler.IngressSyncSettings))
