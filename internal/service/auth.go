@@ -70,7 +70,7 @@ func (as *AuthService) UUIDToFirebase(ctx context.Context, UUID string) (string,
 	return id, nil
 }
 func (as *AuthService) SignIn(ctx context.Context, firebaseToken string) (*models.AuthResponse, error) {
-	ctx2, cancel := context.WithTimeout(ctx, time.Second*2)
+	ctx2, cancel := context.WithTimeout(ctx, time.Second*10)
 	token, err := as.client.VerifyIDTokenAndCheckRevoked(ctx2, firebaseToken)
 	if err != nil {
 		cancel()
